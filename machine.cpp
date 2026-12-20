@@ -115,7 +115,7 @@ uint8_t cpu_expected(uint8_t op3, uint8_t a, uint8_t b) {
     case OP_NEG:
       return (uint8_t)(-b) & 0b00001111;
     case OP_SUB:
-      return (a - b) & 0x00001111;
+      return (a - b) & 0b00001111;
     default:
       return 0;
   }

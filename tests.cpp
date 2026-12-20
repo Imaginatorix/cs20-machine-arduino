@@ -165,8 +165,26 @@ UNUSED static Result exec_one(Machine* m, uint16_t iw, CpuComputeFn cpu, const u
   return execute_instruction(m, 0, cpu);
 }
 
-// DMU after running PROGRAM once from DMU_INIT (worked out by hand).
-UNUSED static const uint8_t FINAL_DMU[16] = {13, 0, 10, 13, 13, 9, 6, 10, 8, 3, 8, 14, 8, 15, 13, 10};
+// Independent reference run of PROGRAM from DMU_INIT. It is written without decode(),
+// dmu_*() or cpu_expected(), so these tests keep working whatever data and program you
+// put in machine.cpp.
+//   final_dmu[] = memory after all instructions,  c[n] = value instruction n wrote,
+//   ran[n] = instruction n executed (false for NOP and undefined opcodes)
+UNUSED static void ref_run(uint8_t final_dmu[16], uint8_t c[16], bool ran[16]) {
+  for (uint8_t i = 0; i < 16; i++) final_dmu[i] = DMU_INIT[i] & 15;
+  for (uint8_t n = 0; n < NUM_INSTRUCTIONS; n++) {
+    uint16_t iw = PROGRAM[n];
+    uint8_t opcode = (iw >> 12) & 15, dest = (iw >> 8) & 15, op1 = (iw >> 4) & 15, op2 = iw & 15;
+    uint8_t op3 = opcode & 7;
+    ran[n] = (op3 != 0 && op3 != 7);
+    c[n] = 0;
+    if (!ran[n]) continue;
+    uint8_t a = final_dmu[op1];
+    uint8_t b = (opcode & 8) ? op2 : final_dmu[op2];
+    c[n] = oracle(op3, a, b);
+    final_dmu[dest] = c[n];
+  }
+}
 
 // ===================================================
 // ============ group 1: bits + decode ===============
@@ -401,26 +419,11 @@ unit(imu_load_and_read_every_word) {
   EQ(imu_read(&imu, 2) == 0xBEEF, 0);
 }
 
-unit(initial_dmu_matches_table_6) {
-  const uint8_t want[16] = {0, 1, 2, 4, 8, 9, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0};
-  for (uint8_t i = 0; i < 16; i++) EQ(DMU_INIT[i], want[i]);
-}
-
-unit(program_contains_the_spec_examples_and_special_cases) {
-  EQ(PROGRAM[0], 0b0001111000010010);                // NOT  (spec example)
-  EQ(PROGRAM[1], 0b0100011100010101);                // ADD  (spec example)
-  EQ(PROGRAM[2], 0b1011100001011110);                // AND, value mode (spec example)
-  EQ(decode(PROGRAM[11]).opcode_, OP_NOP);           // NOP slot
-  EQ(decode(PROGRAM[13]).opcode_, OP_UND);           // undefined-opcode slot
-  uint8_t nops = 0, unds = 0, seen[8] = {0};
-  for (uint8_t i = 0; i < NUM_INSTRUCTIONS; i++) {
-    uint8_t o = decode(PROGRAM[i]).opcode_;
-    seen[o]++;
-    if (o == OP_NOP) nops++;
-    if (o == OP_UND) unds++;
-  }
-  EQ(nops, 1); EQ(unds, 1);
-  for (uint8_t o = 1; o <= 6; o++) EQ(seen[o] > 0, 1);     // every real operation appears
+unit(builtin_dmu_and_program_are_well_formed) {
+  for (uint8_t i = 0; i < 16; i++) EQ(DMU_INIT[i] <= 15, 1);          // 4-bit data words
+  uint8_t seen[8] = {0};
+  for (uint8_t i = 0; i < NUM_INSTRUCTIONS; i++) seen[(PROGRAM[i] >> 12) & 7]++;
+  for (uint8_t o = 1; o <= 6; o++) EQ(seen[o] > 0, 1);                // every real operation is exercised
 }
 
 #endif  // TESTS_MEMORY
@@ -580,8 +583,9 @@ unit(exec_spec_examples_with_spec_data) {
   prog[0] = 0b0001111000010010;                      // NOT  DMU[14] <- NOT DMU[2]
   prog[1] = 0b0100011100010101;                      // ADD  DMU[7]  <- DMU[1] + DMU[5]
   prog[2] = 0b1011100001011110;                      // AND  DMU[8]  <- DMU[5] & 1110
+  const uint8_t spec[16] = {0, 1, 2, 4, 8, 9, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0};   // Table 6 of the spec
   Machine m;
-  machine_init(&m, DMU_INIT, prog);
+  machine_init(&m, spec, prog);
   Step s = machine_step(&m, good_cpu);
   EQ(s.results.b, 0b0010); EQ(s.results.c, 0b1101); EQ(dmu_read(&m.dmu, 14), 0b1101);
   s = machine_step(&m, good_cpu);
@@ -628,55 +632,64 @@ unit(machine_step_last_instruction_ends_the_program) {
 unit(machine_step_restarts_from_instruction_0_and_restores_dmu) {
   uint16_t prog[NUM_INSTRUCTIONS];
   blank_program(prog);
-  prog[2] = IW(OP_ADD | VMODE, 12, 5, 1);            // DMU[12] <- DMU[5] + 1 = 10
+  prog[2] = IW(OP_ADD | VMODE, 12, 5, 2);            // DMU[12] <- DMU[5] + 2 = 6 + 2 = 8   (T[12] is 7)
   Machine m;
-  machine_init(&m, DMU_INIT, prog);
+  machine_init(&m, T, prog);
   for (uint8_t i = 0; i < NUM_INSTRUCTIONS; i++) machine_step(&m, good_cpu);
   EQ(m.ended, 1);
-  EQ(dmu_read(&m.dmu, 12), 10);                      // changed by the first run
+  EQ(dmu_read(&m.dmu, 12), 8);                       // changed by the first run
   Step s = machine_step(&m, good_cpu);               // next button press
   EQ(s.restarted, 1); EQ(s.pc, 0); EQ(s.next_pc, 1); EQ(s.machine_ended, 0);
   EQ(m.ended, 0); EQ(m.pc, 1);
-  EQ(dmu_read(&m.dmu, 12), DMU_INIT[12]);            // DMU was restored before executing
+  EQ(dmu_read(&m.dmu, 12), T[12]);                   // DMU was restored before executing
   for (uint8_t i = 1; i < NUM_INSTRUCTIONS - 1; i++) machine_step(&m, good_cpu);
   s = machine_step(&m, good_cpu);
   EQ(s.pc, 15); EQ(s.machine_ended, 1);              // and it can finish again
 }
 
-unit(machine_runs_the_builtin_program_to_the_expected_dmu) {
+unit(machine_runs_the_builtin_program_like_the_reference) {
+  uint8_t want_dmu[16], want_c[16];
+  bool ran[16];
+  ref_run(want_dmu, want_c, ran);
   Machine m;
   machine_init(&m, DMU_INIT, PROGRAM);
-  const uint8_t want_c[16] = {13, 10, 8, 3, 8, 14, 8, 15, 10, 13, 13, 0, 10, 0, 0, 13};
   uint16_t fails = 0;
   for (uint8_t i = 0; i < NUM_INSTRUCTIONS; i++) {
     Step s = machine_step(&m, good_cpu);
-    bool executes = (i != 11 && i != 13);            // 11 = NOP, 13 = undefined
-    if (s.results.dest_updated != executes) fails++;
-    if (executes && (s.results.c != want_c[i] || s.results.c != s.results.cpu_expected)) {
-      if (fails < MAX_NOTES) note(F("program step, c vs cpu_expected"), i, s.results.c, s.results.cpu_expected, want_c[i]);
+    if (s.results.dest_updated != ran[i]) fails++;
+    if (ran[i] && (s.results.c != want_c[i] || s.results.c != s.results.cpu_expected)) {
+      if (fails < MAX_NOTES) note(F("program step, cpu_expected vs reference"), i, s.results.c, s.results.cpu_expected, want_c[i]);
       fails++;
     }
   }
   EQ(fails, 0);
-  for (uint8_t i = 0; i < 16; i++) EQ(dmu_read(&m.dmu, i), FINAL_DMU[i]);
+  for (uint8_t i = 0; i < 16; i++) EQ(dmu_read(&m.dmu, i), want_dmu[i]);
 }
 
 unit(machine_second_run_gives_the_same_result) {
+  uint8_t want_dmu[16], want_c[16];
+  bool ran[16];
+  ref_run(want_dmu, want_c, ran);
   Machine m;
   machine_init(&m, DMU_INIT, PROGRAM);
   for (uint8_t run = 0; run < 3; run++) {
     for (uint8_t i = 0; i < NUM_INSTRUCTIONS; i++) machine_step(&m, good_cpu);
     EQ(m.ended, 1);
-    for (uint8_t i = 0; i < 16; i++) EQ(dmu_read(&m.dmu, i), FINAL_DMU[i]);
+    for (uint8_t i = 0; i < 16; i++) EQ(dmu_read(&m.dmu, i), want_dmu[i]);
   }
 }
 
 unit(machine_asks_the_cpu_once_per_real_instruction) {
+  uint8_t want_dmu[16], want_c[16];
+  bool ran[16];
+  ref_run(want_dmu, want_c, ran);
+  uint8_t real = 0;
+  for (uint8_t i = 0; i < NUM_INSTRUCTIONS; i++) if (ran[i]) real++;   // everything except NOP / undefined
   Machine m;
   machine_init(&m, DMU_INIT, PROGRAM);
   g_calls = 0;
   for (uint8_t i = 0; i < NUM_INSTRUCTIONS; i++) machine_step(&m, spy_cpu);
-  EQ(g_calls, 14);                                   // 16 instructions - 1 NOP - 1 undefined
+  EQ(g_calls, real);
 }
 
 unit(machine_reset_midway_restores_dmu_and_pc) {
@@ -843,7 +856,8 @@ unit(breadboard_begin_configures_only_the_breadboard_pins) {
 //   * AB pin: one byte, written from bit 7 down to bit 0 as   b3 b2 b1 b0 a0 a1 a2 a3
 //             i.e. B in the upper nibble in its normal order (b0 = bit 4 ... b3 = bit 7)
 //             and A in the lower nibble REVERSED (a3 = bit 0 ... a0 = bit 3)
-//   * OP pin: one byte = opcode << 4           (opcode in the upper nibble, lower nibble 0)
+//   * OP pin: one byte = the opcode REVERSED (bit 3 <-> bit 0, bit 2 <-> bit 1) in the lower
+//             nibble, upper nibble 0, e.g. opcode 0001 is sent as 0000 1000
 // After 8 pulses an 8-bit shift register (new bit in at the top) holds exactly that byte.
 // If your breadboard needs a different layout, change these two helpers and the model below.
 static uint8_t expected_ab(uint8_t a, uint8_t b) {
@@ -859,7 +873,7 @@ static uint8_t rev4(uint8_t x) {                     // reverse the order of a 4
   for (uint8_t i = 0; i < 4; i++) r |= ((x >> i) & 1) << (3 - i);
   return r;
 }
-static uint8_t expected_op(uint8_t opcode)       { return opcode << 4; }
+static uint8_t expected_op(uint8_t opcode)       { return rev4(opcode & 15); }
 
 // Run breadboard_load() on the fake pins and rebuild the two bytes that were shifted out.
 static void load_bytes(uint8_t op, uint8_t a, uint8_t b, uint8_t* ab, uint8_t* o) {
@@ -879,7 +893,9 @@ unit(breadboard_load_shifts_8_bits_lsb_first_for_every_input) {
         bool ok = (g_edges == 8) && (g_level[CLK_PIN] == 0)             // 8 pulses, clock left low
                   && ab == expected_ab(a, b) && o == expected_op(op);
         if (!ok) {
-          if (fails < MAX_NOTES) note(F("load op, a*16+b -> AB byte"), op, a * 16 + b, ab, expected_ab(a, b));
+          bool ab_bad = (ab != expected_ab(a, b));          // report whichever byte is wrong
+          if (fails < MAX_NOTES) note(ab_bad ? F("load AB byte: op, a*16+b") : F("load OP byte: op, a*16+b"),
+                                      op, a * 16 + b, ab_bad ? ab : o, ab_bad ? expected_ab(a, b) : expected_op(op));
           fails++;
         }
       }
@@ -907,15 +923,21 @@ unit(breadboard_load_bit_positions_of_a_and_b) {
   }
 }
 
-unit(breadboard_load_puts_the_opcode_in_the_upper_nibble) {
+unit(breadboard_load_puts_the_reversed_opcode_in_the_lower_nibble) {
   uint8_t ab, o;
-  load_bytes(0b0101, 0, 0, &ab, &o);  EQ(o, 0x50);
-  load_bytes(0b1111, 0, 0, &ab, &o);  EQ(o, 0xF0);   // value-mode bit kept
-  load_bytes(0b1001, 0, 0, &ab, &o);  EQ(o, 0x90);
+  load_bytes(0b0001, 0, 0, &ab, &o);  EQ(o, 0x08);   // 0001 -> 1000
+  load_bytes(0b1000, 0, 0, &ab, &o);  EQ(o, 0x01);   // 1000 -> 0001
+  load_bytes(0b0011, 0, 0, &ab, &o);  EQ(o, 0x0C);   // 0011 -> 1100
+  load_bytes(0b0100, 0, 0, &ab, &o);  EQ(o, 0x02);   // 0100 -> 0010
+  load_bytes(0b0101, 0, 0, &ab, &o);  EQ(o, 0x0A);   // 0101 -> 1010
+  load_bytes(0b1100, 0, 0, &ab, &o);  EQ(o, 0x03);   // ADD in value mode: bit 3 kept, ends up in bit 0
+  load_bytes(0b1111, 0, 0, &ab, &o);  EQ(o, 0x0F);
+  load_bytes(0b0110, 0, 0, &ab, &o);  EQ(o, 0x06);   // palindrome: unchanged
   load_bytes(0b0000, 0, 0, &ab, &o);  EQ(o, 0x00);
   for (uint8_t op = 0; op < 16; op++) {
     load_bytes(op, 5, 9, &ab, &o);
-    EQ(o & 0x0F, 0);                                   // the lower nibble of OP is always 0
+    EQ(o & 0xF0, 0);                                   // the upper nibble of OP is always 0
+    EQ(o, expected_op(op));
     EQ(ab, 0x9A);                                      // and the opcode never leaks into AB (a=0101, b=1001)
   }
 }
@@ -959,7 +981,7 @@ unit(breadboard_compute_loads_then_waits_then_reads) {
 // A software model of the breadboard: two 8-bit shift registers (new bit enters at
 // the top, so after 8 pulses each register holds exactly the byte that was shifted
 // in LSB first) feeding an ALU. B = upper nibble of AB, A = lower nibble reversed
-// (b3 b2 b1 b0 a0 a1 a2 a3), opcode = upper nibble of OP.
+// (b3 b2 b1 b0 a0 a1 a2 a3), opcode = lower nibble of OP, reversed.
 static uint8_t m_op, m_ab;
 static void m_write(uint8_t p, uint8_t l) {
   if (p >= NPINS) return;
@@ -970,7 +992,7 @@ static void m_write(uint8_t p, uint8_t l) {
   }
 }
 static uint8_t m_read(uint8_t p) {
-  uint8_t opcode = m_op >> 4, a = rev4(m_ab & 0x0F), b = m_ab >> 4;
+  uint8_t opcode = rev4(m_op & 0x0F), a = rev4(m_ab & 0x0F), b = m_ab >> 4;
   uint8_t c = oracle(opcode & 7, a, b);
   for (uint8_t i = 0; i < 4; i++) if (p == C_PINS[i]) return (c >> i) & 1;
   return 0;
@@ -1008,7 +1030,10 @@ unit(whole_machine_on_the_software_model_breadboard) {
     }
   }
   EQ(fails, 0);
-  for (uint8_t i = 0; i < 16; i++) EQ(dmu_read(&m.dmu, i), FINAL_DMU[i]);
+  uint8_t want_dmu[16], want_c[16];
+  bool ran[16];
+  ref_run(want_dmu, want_c, ran);
+  for (uint8_t i = 0; i < 16; i++) EQ(dmu_read(&m.dmu, i), want_dmu[i]);
 }
 
 #endif  // TESTS_IO

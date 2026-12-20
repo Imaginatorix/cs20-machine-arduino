@@ -16,7 +16,8 @@
 #include <AUnit.h>
 
 void setup() {
-  Serial.begin(115200);
+  Serial.begin(SERIAL_BAUD);
+  // Serial.begin(115200);
   delay(1000);
 #if RUN_HARDWARE_TESTS
   breadboard_begin(&ARDUINO_API);
