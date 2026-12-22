@@ -19,6 +19,7 @@ void setup() {
   Serial.begin(SERIAL_BAUD);
   // Serial.begin(115200);
   delay(1000);
+  aunit::TestRunner::setTimeout(120); // seconds for the whole run; 0 = no limit
 #if RUN_HARDWARE_TESTS
   breadboard_begin(&ARDUINO_API);
 #endif
