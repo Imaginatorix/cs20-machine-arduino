@@ -64,24 +64,24 @@ const uint8_t DMU_INIT[16] = {
 };
 
 // Test program
-const uint16_t PROGRAM[16] = {
-  IW(OP_NOP,         0b0000, 0b0000, 0b0000),
-  IW(OP_NOT,         0b0001, 0b0001, 0b0001),
-  IW(OP_OR ,         0b0010, 0b0010, 0b0010),
-  IW(OP_AND,         0b0011, 0b0011, 0b0011),
-  IW(OP_ADD,         0b0100, 0b0100, 0b0100),
-  IW(OP_NEG,         0b0101, 0b0101, 0b0101),
-  IW(OP_SUB,         0b0110, 0b0110, 0b0110),
-  IW(OP_UND,         0b0111, 0b0111, 0b0111),
-  IW(OP_NOP | VMODE, 0b1000, 0b1000, 0b1000),
-  IW(OP_NOT | VMODE, 0b1001, 0b1001, 0b1001),
-  IW(OP_OR  | VMODE, 0b1010, 0b1010, 0b1010),
-  IW(OP_AND | VMODE, 0b1011, 0b1011, 0b1011),
-  IW(OP_ADD | VMODE, 0b1100, 0b1100, 0b1100),
-  IW(OP_NEG | VMODE, 0b1101, 0b1101, 0b1101),
-  IW(OP_SUB | VMODE, 0b1110, 0b1110, 0b1110),
-  IW(OP_UND | VMODE, 0b1111, 0b1111, 0b1111),
-};
+// const uint16_t PROGRAM[16] = {
+//   IW(OP_NOP,         0b0000, 0b0000, 0b0000),
+//   IW(OP_NOT,         0b0001, 0b0001, 0b0001),
+//   IW(OP_OR ,         0b0010, 0b0010, 0b0010),
+//   IW(OP_AND,         0b0011, 0b0011, 0b0011),
+//   IW(OP_ADD,         0b0100, 0b0100, 0b0100),
+//   IW(OP_NEG,         0b0101, 0b0101, 0b0101),
+//   IW(OP_SUB,         0b0110, 0b0110, 0b0110),
+//   IW(OP_UND,         0b0111, 0b0111, 0b0111),
+//   IW(OP_NOP | VMODE, 0b1000, 0b1000, 0b1000),
+//   IW(OP_NOT | VMODE, 0b1001, 0b1001, 0b1001),
+//   IW(OP_OR  | VMODE, 0b1010, 0b1010, 0b1010),
+//   IW(OP_AND | VMODE, 0b1011, 0b1011, 0b1011),
+//   IW(OP_ADD | VMODE, 0b1100, 0b1100, 0b1100),
+//   IW(OP_NEG | VMODE, 0b1101, 0b1101, 0b1101),
+//   IW(OP_SUB | VMODE, 0b1110, 0b1110, 0b1110),
+//   IW(OP_UND | VMODE, 0b1111, 0b1111, 0b1111),
+// };
 // const uint16_t PROGRAM[16] = {
 //   IW(OP_NOT,         14, 1, 2),        // 0:  DMU[14] <- NOT DMU[2]
 //   IW(OP_ADD,          7, 1, 5),        // 1:  DMU[7]  <- DMU[1] + DMU[5]
@@ -100,6 +100,24 @@ const uint16_t PROGRAM[16] = {
 //   IW(OP_AND,          1, 5, 6),        // 14: DMU[1]  <- DMU[5] & DMU[6]
 //   IW(OP_SUB,          0, 6, 5)         // 15: DMU[0]  <- DMU[6] - DMU[5]
 // };
+const uint16_t PROGRAM[16] = {
+  IW(OP_NOP            ,  0,  3,      5),   // 0: skipped
+  IW(OP_NOT            ,  1,  3,      5),   // 1: NOT 5 = 10        (uses B only; A is 3)
+  IW(OP_OR             ,  2,  5,      3),   // 2: 5 | 3 = 7
+  IW(OP_AND            ,  3, 13,      7),   // 3: 13 & 7 = 5
+  IW(OP_ADD            ,  4,  7,      5),   // 4: 7 + 5 = 12
+  IW(OP_NEG            ,  5,  2,      3),   // 5: -DMU[3] = -5 = 11  (uses results of instr 2 and 3)
+  IW(OP_SUB            ,  6,  1,     13),   // 6: 10 - 13 = 13       (underflow)
+  IW(OP_UND            ,  7,  1,      2),   // 7: skipped
+  IW(OP_NOP  | VMODE   ,  8,  1, 0b0011),   // 8: skipped
+  IW(OP_NOT  | VMODE   ,  9, 14, 0b0101),   // 9: NOT 0101 = 1010
+  IW(OP_OR   | VMODE   , 10, 12, 0b0110),   // 10: 12 | 6 = 14
+  IW(OP_AND  | VMODE   , 11,  9, 0b1101),   // 11: 10 & 13 = 8
+  IW(OP_ADD  | VMODE   , 12, 10, 0b1111),   // 12: 14 + 15 = 13      (overflow)
+  IW(OP_NEG  | VMODE   , 13,  2, 0b1000),   // 13: -8 = 8            (edge case)
+  IW(OP_SUB  | VMODE   , 14,  3, 0b1001),   // 14: 5 - 9 = 12        (underflow)
+  IW(OP_UND  | VMODE   , 15,  3, 0b0100),   // 15: skipped
+};
 
 // ========== CPU Assertion ==========
 uint8_t cpu_expected(uint8_t op3, uint8_t a, uint8_t b) {
